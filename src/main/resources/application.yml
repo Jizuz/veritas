@@ -1,0 +1,99 @@
+spring:
+  application:
+    name: veritas
+  profiles:
+    active: dev
+  cloud:
+    nacos:
+      config:
+        # 基线不强制 nacos import（dev/prod 由 profile 提供 optional:nacos:veritas.yml）
+        import-check:
+          enabled: false
+      discovery:
+        # 环境相关：dev/prod 打开并指向 Nacos 集群，test 关闭
+        enabled: false
+  lifecycle:
+    timeout-per-shutdown-phase: 35s
+
+server:
+  port: 18095
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  health:
+    # 自写组件探针（ObserveConfig，任务 18）替代内建 indicator——
+    # 同名冲突/语义重复（readiness 组只认 esStore/redis 自定义探针）
+    redis:
+      enabled: false
+    elasticsearch:
+      enabled: false
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      # 条件探针（rocketmq/nacos）按环境漂移：成员缺失时组容忍（Boot 3.4+ 默认严格会拒绝启动）
+      validate-group-membership: false
+      group:
+        # 探针分离（任务 18）：readiness 聚合组件探针——依赖故障摘流量；
+        # liveness 仅进程存活态——不杀容器（spec「自测」要点）。
+        readiness:
+          include: readinessState,esStore,redis,rocketmq,nacos
+        liveness:
+          include: livenessState
+
+veritas:
+  # 启动 fail-fast 自检（Nacos/ES/Redis/RocketMQ，任一失败拒绝启动）
+  selfcheck:
+    enabled: true
+  scrape:
+    enabled: true
+    interval: 30s
+    timeout: 5s
+    # 健康状态机：连续 failure-threshold 次失败 → unhealthy，每 probe-interval 轮探测恢复
+    failure-threshold: 3
+    probe-interval: 5
+    # 静态目标清单（非 Nacos 注册者：APISIX 等，逗号分隔 host:port）
+    targets: ""
+  # label 白黑名单默认值见 VeritasProperties（白 9 / 黑 4），可经 Nacos 覆盖
+  security:
+    token:
+      enabled: false
+      value: ""
+  store:
+    bulk:
+      max-actions: 1000
+      flush-interval: 5s
+    queue-capacity: 10000
+  mq:
+    topic-delta: veritas-metric-delta
+    topic-dlt: veritas-metric-dlt
+    consumer-group: veritas-store-writer
+  cost:
+    enabled: true
+  # 优雅停机（任务 19，design 停机序列）：各阶段超时预算——超时越步，未排空消息留 MQ 重放
+  shutdown:
+    producer-flush-timeout: 10s
+    consumer-drain-timeout: 30s
+    close-timeout: 10s
+  query:
+    # 防护链（任务 17）：限流 QPS（Nacos 可调）→ 熔断参数 → 缓存 → 系统自适应
+    qps-threshold: 50
+    circuit:
+      max-rt: 1s
+      slow-ratio: 0.5
+      error-ratio: 0.5
+      min-requests: 5
+      stat-window: 1s
+      time-window: 10s
+    cache:
+      enabled: true
+      maximum-size: 1000
+      expire-after-write: 30s
+    system-guard:
+      cpu: 0.8
+      # load / max-thread 默认 -1 不启用（跨环境安全默认，经 Nacos 按核数开启）
+    rates-data-id: veritas-cost-rates

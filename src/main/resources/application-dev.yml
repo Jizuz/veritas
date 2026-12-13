@@ -1,0 +1,22 @@
+# dev：本地/开发环境（依赖本地或 dev 基础设施）
+spring:
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      discovery:
+        enabled: true
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+  # Nacos 动态配置（目标清单/周期/单价表/限流规则/开关——@RefreshScope 热刷新）
+  config:
+    import: optional:nacos:veritas.yml
+  elasticsearch:
+    uris: ${ES_URIS:http://127.0.0.1:9200}
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV:127.0.0.1:9876}
+  producer:
+    group: veritas-producer

@@ -1,0 +1,24 @@
+# prod：生产环境（地址全部经环境变量/Nacos 配置注入，敏感项不入仓库）
+spring:
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR}
+      discovery:
+        enabled: true
+        server-addr: ${NACOS_ADDR}
+        namespace: ${NACOS_NAMESPACE:}
+  config:
+    import: optional:nacos:veritas.yml
+  elasticsearch:
+    uris: ${ES_URIS}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAMESRV}
+  producer:
+    group: veritas-producer
+    send-message-timeout: 5000

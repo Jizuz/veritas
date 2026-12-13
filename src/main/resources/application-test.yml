@@ -1,0 +1,23 @@
+# test：测试环境（CI/集成测试——外部组件全部关闭，由 Testcontainers 或 Mock 提供）
+spring:
+  cloud:
+    nacos:
+      config:
+        enabled: false
+      discovery:
+        enabled: false
+  elasticsearch:
+    uris: ${TEST_ES_URIS:http://127.0.0.1:9200}
+  data:
+    redis:
+      host: ${TEST_REDIS_HOST:127.0.0.1}
+      port: 6379
+
+rocketmq:
+  # 不写 name-server：普通上下文测试不装配 MQ 组件（@ConditionalOnProperty 判定缺失）；
+  # MQ 集成测试由 @DynamicPropertySource 直接注册 rocketmq.name-server
+
+veritas:
+  # 属性/单元测试不执行真实自检（冒烟测试 VeritasApplicationTests 显式开启验证编排）
+  selfcheck:
+    enabled: false

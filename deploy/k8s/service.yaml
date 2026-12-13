@@ -1,0 +1,15 @@
+# 任务 21：内网服务（查询 API + 暴露面收敛的 actuator health/prometheus，ClusterIP 内网隔离）
+apiVersion: v1
+kind: Service
+metadata:
+  name: veritas
+  labels:
+    app: veritas
+spec:
+  type: ClusterIP
+  selector:
+    app: veritas
+  ports:
+    - name: http
+      port: 18095
+      targetPort: http

@@ -1,0 +1,114 @@
+# 任务 21（部署工件）：design「K8s requests/limits + 多实例跨节点反亲和 + 滚动发布零中断」
+# 依赖地址经 Secret 注入（见 secret.example.yaml）；镜像 tag 由 CI/发布流水线替换。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: veritas
+  labels:
+    app: veritas
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: veritas
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # 零中断：旧 Pod 未摘流（readiness gate）前不下线；配合优雅停机（停调度→flush→drain→close）
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: veritas
+    spec:
+      # 停机宽限覆盖 design 停机序列预算：producer-flush 10s + consumer-drain 30s + close 10s（含余量）
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      affinity:
+        # 分片高可用：多实例跨节点打散（ShardSelector 按实例列表分片，实例同节点无容灾意义）
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: veritas
+      containers:
+        - name: veritas
+          image: veritas:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 18095
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod
+            - name: NACOS_ADDR
+              valueFrom:
+                secretKeyRef:
+                  name: veritas-env
+                  key: NACOS_ADDR
+            - name: NACOS_NAMESPACE
+              valueFrom:
+                secretKeyRef:
+                  name: veritas-env
+                  key: NACOS_NAMESPACE
+            - name: ES_URIS
+              valueFrom:
+                secretKeyRef:
+                  name: veritas-env
+                  key: ES_URIS
+            - name: REDIS_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: veritas-env
+                  key: REDIS_HOST
+            - name: REDIS_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: veritas-env
+                  key: REDIS_PORT
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: veritas-env
+                  key: REDIS_PASSWORD
+            - name: ROCKETMQ_NAMESRV
+              valueFrom:
+                secretKeyRef:
+                  name: veritas-env
+                  key: ROCKETMQ_NAMESRV
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "768Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+          # 启动 fail-fast 自检（Nacos/ES/Redis/RocketMQ 顺序校验）较慢：startupProbe 容忍 2 分钟
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          # 分离探针（design：readiness 依赖故障摘流量 / liveness 仅进程存活不杀容器）
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6

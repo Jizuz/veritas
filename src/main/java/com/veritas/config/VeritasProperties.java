@@ -430,10 +430,18 @@ public class VeritasProperties {
      */
     public static class Store {
         private final Bulk bulk = new Bulk();
+        private final Event event = new Event();
         private int queueCapacity = 10_000;
 
         public Bulk getBulk() {
             return bulk;
+        }
+
+        /**
+         * 事件域索引参数（模板与 ILM 自举）。
+         */
+        public Event getEvent() {
+            return event;
         }
 
         public int getQueueCapacity() {
@@ -442,6 +450,45 @@ public class VeritasProperties {
 
         public void setQueueCapacity(int queueCapacity) {
             this.queueCapacity = queueCapacity;
+        }
+
+        /**
+         * 事件域索引参数：各域留存天数（默认对齐 design §8.1 分层留存）。
+         *
+         * <p>feedback 90 天 / eval 180 天 / 其余 30 天；上调会挤占共享 ES 容量
+         * （design R1），配置非法（≤0）时启动自检失败（fail-fast）。
+         */
+        public static class Event {
+            private java.util.Map<String, Integer> retentionDays = defaultRetentionDays();
+
+            private static java.util.Map<String, Integer> defaultRetentionDays() {
+                java.util.Map<String, Integer> map = new java.util.LinkedHashMap<>();
+                map.put("request", 30);
+                map.put("tool", 30);
+                map.put("llm", 30);
+                map.put("audit", 30);
+                map.put("rag", 30);
+                map.put("feedback", 90);
+                map.put("eval", 180);
+                return map;
+            }
+
+            public java.util.Map<String, Integer> getRetentionDays() {
+                return retentionDays;
+            }
+
+            public void setRetentionDays(java.util.Map<String, Integer> retentionDays) {
+                this.retentionDays = retentionDays == null
+                        ? defaultRetentionDays() : new java.util.LinkedHashMap<>(retentionDays);
+            }
+
+            /**
+             * 某域的留存天数（缺省 30 天）。
+             */
+            public int retentionDays(String domain) {
+                Integer days = retentionDays.get(domain);
+                return days == null ? 30 : days;
+            }
         }
 
         /**

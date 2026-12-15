@@ -16,7 +16,7 @@ spring:
     timeout-per-shutdown-phase: 35s
 
 server:
-  port: 18095
+  port: 6210
   shutdown: graceful
 
 management:

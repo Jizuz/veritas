@@ -55,8 +55,12 @@ public class MetricQueryController {
         long toMs = parseMillis("to", to);
         Map<String, String> labelMap = parseLabels(labels);
         String app = labelMap.remove(APP_KEY);
+        // agg 缺省按指标口径取值：慢指标默认 avg（均值/占比口径），其余沿用 sum
+        Agg resolvedAgg = (agg == null || agg.isBlank())
+                ? SlowMetricRegistry.defaultAgg(metric)
+                : Agg.parse(agg);
         MetricQueryRequest request = new MetricQueryRequest(metric, fromMs, toMs,
-                Agg.parse(agg), labelMap, app, Boolean.TRUE.equals(realtime));
+                resolvedAgg, labelMap, app, Boolean.TRUE.equals(realtime));
         return ResponseEntity.ok(ApiResponse.success(service.aggregate(request), traceId()));
     }
 

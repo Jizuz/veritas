@@ -75,7 +75,7 @@ class TargetRegistryTest {
         new MetricTarget("yibot", "10.0.0.20", 8080, MetricTarget.Source.NACOS),
         new MetricTarget("yibot", "10.0.0.21", 8080, MetricTarget.Source.NACOS));
 
-    List<String> cluster = List.of("10.9.0.1:18095", "10.9.0.2:18095");
+    List<String> cluster = List.of("10.9.0.1:6210", "10.9.0.2:6210");
     TargetRegistry first = new TargetRegistry(discoverer, properties, new ShardSelector(),
         new FakeClusterView(cluster.get(0), cluster));
     TargetRegistry second = new TargetRegistry(discoverer, properties, new ShardSelector(),
@@ -99,7 +99,7 @@ class TargetRegistryTest {
     discoverer.next = List.of(
         new MetricTarget("yibot", "10.0.0.40", 8080, MetricTarget.Source.NACOS));
     TargetRegistry registry = new TargetRegistry(discoverer, properties, new ShardSelector(),
-        new FakeClusterView("10.9.0.1:18095", List.of()));
+        new FakeClusterView("10.9.0.1:6210", List.of()));
 
     assertThat(registry.refresh()).hasSize(2); // 单实例模式全接管
     discoverer.next = List.of(); // yibot 注销
@@ -113,7 +113,7 @@ class TargetRegistryTest {
   @DisplayName("无动态无静态：refresh 返回空")
   void emptyInputsGiveEmpty() {
     TargetRegistry registry = new TargetRegistry(new FakeDiscoverer(), properties,
-        new ShardSelector(), new FakeClusterView("10.9.0.1:18095", List.of()));
+        new ShardSelector(), new FakeClusterView("10.9.0.1:6210", List.of()));
     assertThat(registry.refresh()).isEmpty();
     assertThat(registry.current()).isEmpty();
   }

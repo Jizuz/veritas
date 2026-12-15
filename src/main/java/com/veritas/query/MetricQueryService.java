@@ -45,6 +45,10 @@ public class MetricQueryService {
      * 聚合名（count 走 hits.total，不建聚合体）。
      */
     static final String AGG_NAME = "v";
+    /**
+     * 慢指标档位（design §3.1：③ 档只放 T+1 日报位）。
+     */
+    static final int SLOW_METRIC_TIER = 3;
 
     private final ElasticsearchClient client;
     private final RealtimeWriter realtimeWriter;
@@ -80,7 +84,14 @@ public class MetricQueryService {
      * 不回写缓存。realtime 查询恒直读实时层（旁路缓存）。
      */
     public MetricQueryResult aggregate(MetricQueryRequest request) {
+        SlowMetricRegistry.SlowMetric slow = SlowMetricRegistry.find(request.metric())
+                .orElse(null);
         if (request.realtime()) {
+            if (slow != null) {
+                // 慢指标本质 T+1（design §3.1 面板分层铁律）：无实时层，禁止实时位读取
+                throw new BizException(ErrorCode.BAD_PARAM,
+                        "参数非法: 慢指标 [" + request.metric() + "] 无实时层（慢指标只放 T+1 日报位）");
+            }
             OptionalDouble latest = readRealtime(request);
             return result(request, latest.isPresent() ? latest.getAsDouble() : null, false);
         }
@@ -90,11 +101,110 @@ public class MetricQueryService {
         if (cached != null) {
             return cached;
         }
-        MetricQueryResult fresh = queryEs(request);
+        MetricQueryResult fresh = slow != null
+                ? slowAggregate(request, slow)
+                : queryEs(request);
         if (!fresh.degraded()) {
             queryCache.put(key, fresh);
         }
         return fresh;
+    }
+
+    /**
+     * 慢指标聚合（spec slow-metric-aggregation）：事件明细索引上的均值/占比口径。
+     *
+     * <p>与指标增量路径的差异：目标索引为事件域（mon-eval-* / mon-feedback-*）、
+     * 值字段为事件文档的数值字段、eval 域只聚合 status=ok 的文档（失败样本不稀释指标）。
+     * 慢指标**无实时层兜底**——ES 不可用时直接报存储不可用（不静默降级为 0）。
+     */
+    private MetricQueryResult slowAggregate(MetricQueryRequest request,
+                                            SlowMetricRegistry.SlowMetric slow) {
+        validateDimensions(request, slow);
+        try {
+            SlowAggregate aggregate = guard.guarded(SentinelGuard.ES_RESOURCE, () -> {
+                try {
+                    return esSlowAggregate(request, slow);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+            return slowResult(request, slow, aggregate);
+        } catch (SentinelGuard.CircuitOpenException e) {
+            LOG.warn("[query] ES 熔断保护中，慢指标不可用: metric={}", request.metric());
+            throw new BizException(ErrorCode.STORE_UNAVAILABLE,
+                    "存储不可用（ES 熔断保护中，慢指标无实时层兜底）", e);
+        } catch (UncheckedIOException e) {
+            throw new BizException(ErrorCode.STORE_UNAVAILABLE,
+                    "存储不可用（ES 读取失败）", e.getCause());
+        }
+    }
+
+    /**
+     * 维度白名单校验（非法键 → 40001，指明允许清单）。
+     */
+    private static void validateDimensions(MetricQueryRequest request,
+                                           SlowMetricRegistry.SlowMetric slow) {
+        for (String key : request.labels().keySet()) {
+            if (!slow.dimensionKeys().contains(key)) {
+                throw new BizException(ErrorCode.BAD_PARAM,
+                        "参数非法: 维度键 [" + key + "] 不在慢指标 [" + slow.metric()
+                                + "] 的允许维度内（允许: " + slow.dimensionKeys() + "）");
+            }
+        }
+    }
+
+    /**
+     * 慢指标 ES 聚合主路径：时间窗 + 维度过滤 + 单值聚合（样本量取 hits.total）。
+     */
+    private SlowAggregate esSlowAggregate(MetricQueryRequest request,
+                                          SlowMetricRegistry.SlowMetric slow)
+            throws IOException {
+        SearchRequest.Builder builder = new SearchRequest.Builder()
+                .index(slow.indexPattern())
+                .size(0)
+                .trackTotalHits(t -> t.enabled(true))
+                .query(q -> q.bool(bool -> {
+                    bool.filter(f -> f.range(r -> r.field("ts")
+                            .gte(JsonData.of(request.from())).lte(JsonData.of(request.to()))));
+                    if (slow.requireStatusOk()) {
+                        bool.filter(f -> f.term(t -> t.field("status").value("ok")));
+                    }
+                    request.labels().forEach((k, v) ->
+                            bool.filter(f -> f.term(t -> t.field(k).value(v))));
+                    return bool;
+                }));
+        switch (request.agg()) {
+            case SUM -> builder.aggregations(AGG_NAME, a -> a.sum(s -> s.field(slow.valueField())));
+            case AVG -> builder.aggregations(AGG_NAME, a -> a.avg(s -> s.field(slow.valueField())));
+            case MAX -> builder.aggregations(AGG_NAME, a -> a.max(s -> s.field(slow.valueField())));
+            case COUNT -> {
+                // count 口径 = 窗口内命中文档数（hits.total），无需聚合体
+            }
+        }
+        SearchResponse<Object> resp = client.search(builder.build(), Object.class);
+        long hits = resp.hits().total() == null ? 0L : resp.hits().total().value();
+        if (hits == 0L) {
+            return new SlowAggregate(0L, null);
+        }
+        Map<String, Aggregate> aggs = resp.aggregations();
+        Double value = switch (request.agg()) {
+            case SUM -> aggs.isEmpty() ? null : aggs.get(AGG_NAME).sum().value();
+            case AVG -> aggs.isEmpty() ? null : aggs.get(AGG_NAME).avg().value();
+            case MAX -> aggs.isEmpty() ? null : aggs.get(AGG_NAME).max().value();
+            case COUNT -> (double) hits;
+        };
+        return new SlowAggregate(hits, value);
+    }
+
+    /**
+     * 慢指标聚合结果（样本量 + 档位 3——T+1 日报位）。
+     */
+    private static MetricQueryResult slowResult(MetricQueryRequest request,
+                                                 SlowMetricRegistry.SlowMetric slow,
+                                                 SlowAggregate aggregate) {
+        return new MetricQueryResult(request.metric(), request.agg().name(),
+                request.from(), request.to(), aggregate.value(), false,
+                aggregate.sampleSize(), SLOW_METRIC_TIER);
     }
 
     /**
@@ -212,6 +322,12 @@ public class MetricQueryService {
         Map<String, String> effective = new LinkedHashMap<>(request.labels());
         effective.remove("app");
         return effective;
+    }
+
+    /**
+     * 慢指标聚合中间结果（样本量 + 聚合值）。
+     */
+    private record SlowAggregate(long sampleSize, Double value) {
     }
 
     private static MetricQueryResult result(MetricQueryRequest request, Double value,

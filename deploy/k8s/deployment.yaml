@@ -44,7 +44,7 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
-              containerPort: 18095
+              containerPort: 6210
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: prod

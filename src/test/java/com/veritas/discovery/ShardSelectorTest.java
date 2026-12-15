@@ -29,7 +29,7 @@ class ShardSelectorTest {
   @Test
   @DisplayName("双实例分片：每个目标恰好归属一个实例（无重叠）")
   void noOverlapBetweenTwoInstances() {
-    List<String> instances = List.of("10.0.0.1:18095", "10.0.0.2:18095");
+    List<String> instances = List.of("10.0.0.1:6210", "10.0.0.2:6210");
     for (int i = 1; i <= 20; i++) {
       String key = "yibot|10.0.1." + i + ":8080";
       boolean mineOnFirst = selector.isMine(key, instances, instances.get(0));
@@ -41,8 +41,8 @@ class ShardSelectorTest {
   @Test
   @DisplayName("实例扩缩容 2→3：目标重新分配后仍无遗漏（三实例恰好一个认领）")
   void reallocNoLossWhenScaling() {
-    List<String> two = List.of("10.0.0.1:18095", "10.0.0.2:18095");
-    List<String> three = List.of("10.0.0.1:18095", "10.0.0.2:18095", "10.0.0.3:18095");
+    List<String> two = List.of("10.0.0.1:6210", "10.0.0.2:6210");
+    List<String> three = List.of("10.0.0.1:6210", "10.0.0.2:6210", "10.0.0.3:6210");
     for (int i = 1; i <= 30; i++) {
       String key = "gateway|10.0.2." + i + ":9080";
       boolean claimed =
@@ -56,20 +56,20 @@ class ShardSelectorTest {
   @Test
   @DisplayName("实例列表为空：全接管（单机/无集群视角模式）")
   void emptyInstanceListTakesAll() {
-    assertThat(selector.isMine("yibot|10.0.0.1:8080", List.of(), "10.0.0.1:18095")).isTrue();
+    assertThat(selector.isMine("yibot|10.0.0.1:8080", List.of(), "10.0.0.1:6210")).isTrue();
   }
 
   @Test
   @DisplayName("本实例不在列表：不接管（防双抓，重分配窗口期保守放弃）")
   void selfMissingFromListSkips() {
-    List<String> instances = List.of("10.0.0.2:18095", "10.0.0.3:18095");
-    assertThat(selector.isMine("yibot|10.0.0.1:8080", instances, "10.0.0.1:18095")).isFalse();
+    List<String> instances = List.of("10.0.0.2:6210", "10.0.0.3:6210");
+    assertThat(selector.isMine("yibot|10.0.0.1:8080", instances, "10.0.0.1:6210")).isFalse();
   }
 
   @Test
   @DisplayName("单实例列表且含自身：全接管")
   void singleInstanceTakesAll() {
-    assertThat(selector.isMine("yibot|10.0.0.1:8080", List.of("10.0.0.1:18095"),
-            "10.0.0.1:18095")).isTrue();
+    assertThat(selector.isMine("yibot|10.0.0.1:8080", List.of("10.0.0.1:6210"),
+            "10.0.0.1:6210")).isTrue();
   }
 }

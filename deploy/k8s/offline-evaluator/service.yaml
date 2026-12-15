@@ -1,0 +1,15 @@
+# offline-evaluator Service（ClusterIP，仅内网可达——手动回放接口不对外暴露）
+apiVersion: v1
+kind: Service
+metadata:
+  name: offline-evaluator
+  labels:
+    app: offline-evaluator
+spec:
+  type: ClusterIP
+  selector:
+    app: offline-evaluator
+  ports:
+    - name: http
+      port: 18096
+      targetPort: http

@@ -1,0 +1,124 @@
+# offline-evaluator 部署（veritas 仓内、**独立 Deployment**——同仓不同进程）
+#
+# 形态说明：代码与 veritas 同仓（契约同 PR 可对拍），运行时独立容器：
+#   - 评测是日级重批任务（数百次判定调用），与监控服务同进程会争用 ES 连接池/CPU；
+#   - 发布节奏不同（judge prompt 日级迭代 vs 监控服务端周级发布）；
+#   - 多副本安全由 Redis 选主锁兜底（EVAL_LOCK_ENABLED=true）——本清单按 1 副本部署。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: offline-evaluator
+  labels:
+    app: offline-evaluator
+spec:
+  # 单副本：日级调度任务无需多副本；扩副本前确认 EVAL_LOCK_ENABLED=true
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # 滚动期间新旧 Pod 并存 → 选主锁保证同一时刻只有一个跑批
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: offline-evaluator
+    spec:
+      # 停机宽限：等当前判定批次收尾（单会话超时默认 120s）
+      terminationGracePeriodSeconds: 180
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: offline-evaluator
+          image: offline-evaluator:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 18096
+          env:
+            - name: EVAL_PORT
+              value: "18096"
+            - name: DATABASE_URI
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: DATABASE_URI
+            - name: ES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: ES_HOST
+            - name: ES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: ES_USER
+            - name: ES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: ES_PASSWORD
+            - name: FEEDBACK_HASH_SALT
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: FEEDBACK_HASH_SALT
+            - name: LLM_PROXY_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: LLM_PROXY_BASE_URL
+            - name: LLM_PROXY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: LLM_PROXY_TOKEN
+            - name: RAG_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: RAG_BASE_URL
+            - name: EVAL_REDIS_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: EVAL_REDIS_HOST
+            - name: EVAL_REDIS_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: EVAL_REDIS_PORT
+            - name: EVAL_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: offline-evaluator-env
+                  key: EVAL_REDIS_PASSWORD
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "384Mi"
+            limits:
+              cpu: "1"
+              memory: "768Mi"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6

@@ -11,5 +11,5 @@ spec:
     app: veritas
   ports:
     - name: http
-      port: 18095
+      port: 6210
       targetPort: http

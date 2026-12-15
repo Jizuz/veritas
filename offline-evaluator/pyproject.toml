@@ -1,0 +1,9 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[project]
+name = "offline-evaluator"
+version = "0.1.0"
+description = "离线评测器（日级跑批）：采样会话 → 多路判定 → ES mon-eval-* 慢指标"
+requires-python = ">=3.11"

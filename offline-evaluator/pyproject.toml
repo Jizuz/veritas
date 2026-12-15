@@ -1,9 +1,33 @@
-[tool.pytest.ini_options]
-pythonpath = ["."]
-testpaths = ["tests"]
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "offline-evaluator"
 version = "0.1.0"
 description = "离线评测器（日级跑批）：采样会话 → 多路判定 → ES mon-eval-* 慢指标"
 requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110,<1.0",
+    "uvicorn[standard]>=0.27,<1.0",
+    "pydantic>=2.6,<3.0",
+    "pydantic-settings>=2.2,<3.0",
+    "httpx>=0.26,<1.0",
+    "sqlalchemy>=2.0,<3.0",
+    "pymysql>=1.1,<2.0",
+    "elasticsearch>=8.13,<9.0",
+    "apscheduler>=3.10,<4.0",
+    "redis>=5.0,<6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<9.0",
+]
+
+[tool.setuptools]
+packages = ["offline_evaluator", "offline_evaluator.prompts", "api"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

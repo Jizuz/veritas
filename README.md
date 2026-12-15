@@ -369,13 +369,18 @@ flowchart TD
   `python3 -B scripts/run_daily_eval.py [--date YYYY-MM-DD] [--sessions s1,s2] [--force]`，
   退出码 0/1 交由编排感知；
 - **业务库只读**：SQLAlchemy 只读连接 YiBot 业务库（session_message / session_evidence）；
-  反馈事件只读 ES `mon-feedback-*`（差评优先采样）。
+  反馈事件只读 ES `mon-feedback-*`（差评优先采样）；
+- **跑批选主锁**：每次跑批先取 Redis 锁（SET NX EX，`EVAL_LOCK_ENABLED`）——同一时刻只允许
+  一个跑批，扩副本或重复触发**不导致判定成本翻倍**（design R3）；拿不到锁即**让位**
+  （API 返回 40901），`force=true` 可显式越过；Redis 不可达时保守让位（不做无声双跑）。
 
 ### 5.4 与 veritas 的契约
 
 - offline-evaluator 只写 `mon-eval-*`（**eval 域唯一写入方**）；
 - 落库字段与 veritas `EventIndexBootstrap` 的 EVAL 域登记字段**逐字对齐**
-  （`DOC_FIELDS` ↔ 常量表，改动须两仓同步评审）；
+  （`DOC_FIELDS` ↔ 常量表）——**同仓后由 `offline-evaluator/tests/test_contract_alignment.py`
+  在 CI 双向强制**：veritas 登记了而评测器漏写、评测器写了而 veritas 未登记（退化为动态映射），
+  任一方向漂移即测试失败；
 - veritas `SlowMetricRegistry` 按固化口径聚合其产出 → 前端 `/biz` 页 tier=3 卡片。
 
 ## 6. veritas-web（独立仓库 `FRONT/veritas-web`，监控控制台）
@@ -541,6 +546,9 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 # 测试（Testcontainers 起真实中间件跑 65 个测试文件——需 Docker VM ≥ 6GB 内存）
 mvn test
 
+# e2e 验证（默认 surefire 排除 e2e 组，需显式放开；容器内起 ES + 双实例分片全链路）
+mvn test -Dtest=E2eVerificationTest -Dsurefire.excludedGroups=none
+
 # 打包（layertools 分层 jar）
 mvn clean package
 java -jar target/veritas-0.1.0-SNAPSHOT.jar --spring.profiles.active=prod
@@ -571,7 +579,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env        # 按需修改（业务库 / ES / llm-proxy / 护栏参数）
 
-# 测试（38 个测试函数，python -B 强制不写字节码）
+# 测试（44 个测试函数，含跨语契约对拍；python -B 强制不写字节码）
 python3 -B -m pytest
 
 # 形态 A：API 服务（含 APScheduler 02:30 定时）
@@ -631,8 +639,19 @@ kubectl apply -f deploy/k8s/deployment.yaml -f deploy/k8s/service.yaml
 kubectl rollout status deploy/veritas
 ```
 
-> 部署清单细节（探针 / 资源 / 滚动策略）以 `deploy/k8s/*.yaml` 为准；
-> offline-evaluator 与 veritas-web 的容器化尚未落地（见 §10）。
+**offline-evaluator（同仓、独立镜像与独立 Deployment）**：
+
+```bash
+docker build -t offline-evaluator:0.1.0 offline-evaluator/
+kubectl apply -f deploy/k8s/offline-evaluator/secret.yaml     # 业务库只读 / ES / 盐 / llm-proxy / Redis
+kubectl apply -f deploy/k8s/offline-evaluator/deployment.yaml \
+  -f deploy/k8s/offline-evaluator/service.yaml
+kubectl rollout status deploy/offline-evaluator
+```
+
+> 部署清单细节（探针 / 资源 / 滚动策略）以 `deploy/k8s/**/*.yaml` 为准；
+> offline-evaluator 为**单副本 + Redis 选主锁**（扩副本时锁保证同一时刻只有一个跑批）；
+> veritas-web 的容器化尚未落地（见 §10）。
 
 ### 8.7 上线前检查清单（对照技改方案 §12.1）
 

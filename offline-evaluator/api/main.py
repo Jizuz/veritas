@@ -67,8 +67,13 @@ def build_job(settings: Settings) -> EvaluationJob:
     """装配跑批执行体（外部依赖在此集中构造，便于替换与测试）。"""
     from sqlalchemy import create_engine
 
-    settings.require("DATABASE_URI", "ES_HOST", "FEEDBACK_HASH_SALT")
-    engine = create_engine(settings.DATABASE_URI, pool_pre_ping=True)
+    settings.require("ES_HOST", "FEEDBACK_HASH_SALT")
+    database_uri = settings.database_uri()
+    if not database_uri:
+        raise RuntimeError(
+            "缺少业务库连接串：请配置 DATABASE_URI 或 MYSQL_HOST/MYSQL_DB"
+        )
+    engine = create_engine(database_uri, pool_pre_ping=True)
 
     es_client = None
     try:

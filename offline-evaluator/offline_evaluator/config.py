@@ -7,6 +7,7 @@
 
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,10 +21,22 @@ class Settings(BaseSettings):
     )
 
     # ---- 数据源：chatte 库（只读）----
-    DATABASE_URI: str = ""
+    # 直填连接串，或给 MYSQL_* 分量（与 YiBot 口径一致，见 .env.example）
+    DATABASE_URI: str = Field(
+        default="",
+        validation_alias=AliasChoices("DATABASE_URI", "MYSQL_URI"),
+    )
+    MYSQL_HOST: str = ""
+    MYSQL_PORT: int = 3306
+    MYSQL_USER: str = ""
+    MYSQL_PASSWORD: str = ""
+    MYSQL_DB: str = ""
 
     # ---- 监控域 ES ----
-    ES_HOST: str = ""
+    ES_HOST: str = Field(
+        default="",
+        validation_alias=AliasChoices("ES_HOST", "ES_URL"),
+    )
     ES_USER: str = ""
     ES_PASSWORD: str = ""
     ES_INDEX_PREFIX: str = "mon-eval"
@@ -31,7 +44,12 @@ class Settings(BaseSettings):
     ES_REQUEST_TIMEOUT_SECONDS: float = 10.0
 
     # ---- LLM 判定（经 DubheHub llm-proxy，OpenAI 兼容）----
-    LLM_PROXY_BASE_URL: str = ""
+    LLM_PROXY_BASE_URL: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "LLM_PROXY_BASE_URL", "LLM_PROXY_URL"
+        ),
+    )
     LLM_PROXY_TOKEN: str = ""
     LLM_MODEL_CODE: str = "med-chat"
     LLM_TIMEOUT_SECONDS: float = 60.0
@@ -77,6 +95,23 @@ class Settings(BaseSettings):
 
     # ---- 服务 ----
     EVAL_PORT: int = 18096
+
+    def database_uri(self) -> str:
+        """取业务库连接串（直填优先，否则由 MYSQL_* 分量拼装）。"""
+        if self.DATABASE_URI:
+            return self.DATABASE_URI
+        if not self.MYSQL_HOST or not self.MYSQL_DB:
+            return ""
+        return (
+            "mysql+pymysql://%s:%s@%s:%d/%s?charset=utf8mb4"
+            % (
+                self.MYSQL_USER,
+                self.MYSQL_PASSWORD,
+                self.MYSQL_HOST,
+                self.MYSQL_PORT,
+                self.MYSQL_DB,
+            )
+        )
 
     def require(self, *names: str) -> None:
         """校验必填配置（缺失即显式失败）。"""
